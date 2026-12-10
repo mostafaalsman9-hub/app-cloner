@@ -37,6 +37,12 @@ public final class ZipRewrite {
     }
 
     public static void rewrite(File src, File dst, Map<String, byte[]> replace, Drop drop) throws IOException {
+        rewrite(src, dst, replace, drop, null);
+    }
+
+    /** @param add entries to append that the source APK does not have (null for none) */
+    public static void rewrite(File src, File dst, Map<String, byte[]> replace, Drop drop,
+                               Map<String, byte[]> add) throws IOException {
         ZipFile zf = new ZipFile(src);
         Counting cos = new Counting(new BufferedOutputStream(new FileOutputStream(dst), 1 << 16));
         ZipOutputStream zos = new ZipOutputStream(cos);
@@ -72,9 +78,34 @@ public final class ZipRewrite {
                 zos.write(data);
                 zos.closeEntry();
             }
+            if (add != null) {
+                for (Map.Entry<String, byte[]> e : add.entrySet()) {
+                    ZipEntry ne = new ZipEntry(e.getKey());
+                    ne.setMethod(ZipEntry.DEFLATED);
+                    zos.putNextEntry(ne);
+                    zos.write(e.getValue());
+                    zos.closeEntry();
+                }
+            }
         } finally {
             try { zos.close(); } finally { zf.close(); }
         }
+    }
+
+    /** Names of the entries that look like classes.dex / classes2.dex / ..., in the APK's own order. */
+    public static java.util.List<String> entryNames(File apk, String prefix, String suffix) throws IOException {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        ZipFile zf = new ZipFile(apk);
+        try {
+            Enumeration<? extends ZipEntry> en = zf.entries();
+            while (en.hasMoreElements()) {
+                String n = en.nextElement().getName();
+                if (n.startsWith(prefix) && n.endsWith(suffix) && n.indexOf('/') < 0) out.add(n);
+            }
+        } finally {
+            zf.close();
+        }
+        return out;
     }
 
     public static byte[] readEntry(File apk, String entryName) throws IOException {

@@ -15,7 +15,23 @@ public final class SimIdentity {
     private static final String[] ZONES = {"Africa/Cairo", "America/New_York", "Europe/Berlin", "Europe/Istanbul",
             "Asia/Riyadh", "Asia/Dubai", "Europe/London", "Europe/Paris", "Asia/Kolkata", "America/Sao_Paulo"};
 
+    /** manufacturer, brand, model, device, product, hardware, board */
+    private static final String[][] DEVICES = {
+            {"samsung", "samsung", "SM-A546E", "a54x", "a54x", "exynos1380", "exynos1380"},
+            {"Google", "google", "Pixel 7", "panther", "panther", "panther", "panther"},
+            {"Xiaomi", "Redmi", "22111317G", "marble", "marble", "qcom", "qcom"},
+            {"OPPO", "OPPO", "CPH2451", "OP5550L1", "OP5550L1", "qcom", "qcom"},
+            {"INFINIX", "Infinix", "Infinix X6819", "Infinix-X6819", "X6819-OP", "mt6789", "mt6789"},
+            {"realme", "realme", "RMX3630", "RE58B2L1", "RE58B2L1", "qcom", "qcom"},
+    };
+
     private SimIdentity() { }
+
+    /** A made-up phone model for a space, so the clone does not report the real one. */
+    public static String[] profile(long seed) {
+        Random r = new Random(seed * 23 + 5);
+        return DEVICES[Math.abs(r.nextInt()) % DEVICES.length];
+    }
 
     public static String serial(long seed) {
         Random r = new Random(seed * 31 + 7);

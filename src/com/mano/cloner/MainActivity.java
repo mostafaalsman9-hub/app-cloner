@@ -27,6 +27,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.text.InputType;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -43,6 +44,8 @@ import java.security.KeyStore;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -378,6 +381,8 @@ public class MainActivity extends Activity {
         box.setPadding(dp(20), dp(8), dp(20), dp(4));
         box.addView(text("اسم النسخة على الموبايل", 12, MUTED, false));
         box.addView(input);
+        final CheckBox idBox = identityCheckBox();
+        box.addView(idBox);
         TextView note = text("هتاخد كمان لون وأيقونة خاصة بيها عشان تفرّقها عن الأصل.\n"
                 + "لو التطبيق بيمنع تغيير أيقونته، هتفضل أيقونته الأصلية.", 11, MUTED, false);
         note.setPadding(0, dp(8), 0, 0);
@@ -388,7 +393,7 @@ public class MainActivity extends Activity {
                 .setPositiveButton("اعمل النسخة", (d, w) -> {
                     String name = input.getText().toString().trim();
                     if (name.isEmpty()) name = Theme.suggest(label, n);
-                    startClone(pkg, name, null, n);
+                    startClone(pkg, name, null, n, idBox.isChecked());
                 })
                 .setNegativeButton("إلغاء", null)
                 .show();
@@ -407,13 +412,15 @@ public class MainActivity extends Activity {
         box.addView(text(oldPkg, 11, MUTED, false));
         box.addView(text("اسم النسخة على الموبايل", 12, MUTED, false));
         box.addView(input);
+        final CheckBox idBox = identityCheckBox();
+        box.addView(idBox);
         new AlertDialog.Builder(this)
                 .setTitle("نسخة من ملف APK")
                 .setView(box)
                 .setPositiveButton("اعمل النسخة", (d, w) -> {
                     String name = input.getText().toString().trim();
                     if (name.isEmpty()) name = Theme.suggest(base, n);
-                    startClone(null, name, src, n);
+                    startClone(null, name, src, n, idBox.isChecked());
                 })
                 .setNegativeButton("إلغاء", null)
                 .show();
@@ -427,7 +434,18 @@ public class MainActivity extends Activity {
         return w;
     }
 
-    private void startClone(final String installedPkg, final String label, final File apkFile, final int slot) {
+    private CheckBox identityCheckBox() {
+        CheckBox c = new CheckBox(this);
+        c.setText("هوية وهمية جوه التطبيق (تجريبي)");
+        c.setTextColor(TEXT);
+        c.setTextSize(13);
+        c.setChecked(true);
+        c.setPadding(0, dp(10), 0, 0);
+        return c;
+    }
+
+    private void startClone(final String installedPkg, final String label, final File apkFile,
+                            final int slot, final boolean fakeInside) {
         log("— بدأت العملية —");
         new Thread(() -> {
             try {
@@ -484,8 +502,21 @@ public class MainActivity extends Activity {
                 KeyStore ks = KeyStore.getInstance("PKCS12");
                 try (InputStream in = getAssets().open("clone.p12")) { ks.load(in, KEYPASS); }
 
+                Map<String, String> identity = null;
+                byte[] rtDex = null;
+                if (fakeInside) {
+                    identity = identityValues(basePkg);
+                    try (InputStream in = getAssets().open("fakedevice.dex")) {
+                        rtDex = ZipRewrite.readAll(in);
+                    } catch (Throwable t) {
+                        log("• ملف الهوية مش موجود جوه مُستنسِخ: " + t);
+                    }
+                    if (rtDex != null) {
+                        log("هوية وهمية: هتتحقن جوه كود التطبيق (سيريال، ماك، Android ID، موديل، دولة).");
+                    }
+                }
                 List<CloneEngine.Cloned> out = CloneEngine.clone(inputs, newPkg, newLabel, work, ks, KEYPASS,
-                        Theme.colorFor(slot), slot, new BitmapPaint(), this::log);
+                        Theme.colorFor(slot), slot, new BitmapPaint(), identity, rtDex, this::log);
                 List<File> apks = new ArrayList<>();
                 for (CloneEngine.Cloned c : out) apks.add(c.file);
                 log("بثبّت النسخة…");
@@ -615,6 +646,25 @@ public class MainActivity extends Activity {
         return id;
     }
 
+    /** Placeholder -> value map for the identity helper injected into the clone. */
+    private Map<String, String> identityValues(String pkg) {
+        String[] id = loadIdentity(pkg);
+        String[] prof = SimIdentity.profile(pkg.hashCode());
+        Map<String, String> m = new HashMap<>();
+        m.put("@@id_serial@@", id[0]);
+        m.put("@@id_mac@@", id[1]);
+        m.put("@@id_android_id@@", id[2]);
+        m.put("@@id_country@@", id[3]);
+        m.put("@@id_manufacturer@@", prof[0]);
+        m.put("@@id_brand@@", prof[1]);
+        m.put("@@id_model@@", prof[2]);
+        m.put("@@id_device@@", prof[3]);
+        m.put("@@id_product@@", prof[4]);
+        m.put("@@id_hardware@@", prof[5]);
+        m.put("@@id_board@@", prof[6]);
+        return m;
+    }
+
     private void saveIdentity(String pkg, String[] id) {
         getSharedPreferences("identity", MODE_PRIVATE).edit()
                 .putString(pkg, id[0] + ";" + id[1] + ";" + id[2] + ";" + id[3]).apply();
@@ -638,11 +688,14 @@ public class MainActivity extends Activity {
         box.addView(row2("Android ID", id[2]));
         box.addView(row2("الدولة", SimIdentity.countryName(id[3]) + " (" + id[3] + ")"));
         box.addView(row2("المنطقة الزمنية", SimIdentity.zone(id[3])));
+        String[] prof = SimIdentity.profile(pkg.hashCode());
+        box.addView(row2("الموديل", prof[1] + " " + prof[2]));
 
         TextView realHead = text("الحقيقة", 13, ACCENT, true);
         realHead.setPadding(0, dp(14), 0, dp(4));
         box.addView(realHead);
-        TextView real = text("التطبيقات المستنسخة تطبيقات عادية على الموبايل، فهي بتقرأ نفس القيم الحقيقية اللي فوق في الشاشة الرئيسية. القيم المحاكاة دي مش بتوصلها. تمرير قيمة وهمية لتطبيق تاني محتاج روت أو إطار زي VirtualXposed — وده مش حاجة مُستنسِخ بيعملها.", 12, MUTED, false);
+        TextView real = text("لما تعمل نسخة ومربّع «هوية وهمية جوه التطبيق» مفعّل، مُستنسِخ بيدخل القيم دي جوه كود النسخة نفسها، فالتطبيق بيقراها بدل قيم الموبايل الحقيقية.\n"
+                + "اللي مش بيتغطى: التطبيقات اللي بتتحقق من نفسها أو بتسأل خدمات جوجل عن الجهاز (زي واتساب وفيسبوك والبنوك) هتفضل شايفة الحقيقة أو ترفض النسخة. وقراءة السيريال بطرق غير مباشرة (reflection) برضه بتوصل للقيمة الحقيقية.", 12, MUTED, false);
         box.addView(real);
 
         android.widget.ScrollView sv = new android.widget.ScrollView(this);
